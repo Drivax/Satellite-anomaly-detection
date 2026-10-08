@@ -152,6 +152,7 @@ class SatelliteAutoencoder:
         self.threshold_percentile = threshold_percentile
         self.patience = patience
         self.threshold_ = None
+        self.architecture = dict(input_dim=input_dim, hidden_dims=tuple(hidden_dims), latent_dim=latent_dim)
         self.train_losses_ = []
         self.val_losses_ = []
 
@@ -184,6 +185,8 @@ class SatelliteAutoencoder:
             n_base = len(feature_weights)
             if input_dim > n_base and input_dim % n_base == 0:
                 w = w.repeat(input_dim // n_base)
+            if len(w) != input_dim or not torch.isfinite(w).all() or (w <= 0).any():
+                raise ValueError("Feature weights must be positive, finite and match input_dim")
             w = (w / w.sum()).to(self.device)
             self.feature_weights_ = w
         else:
@@ -202,6 +205,7 @@ class SatelliteAutoencoder:
         sq = (x - recon) ** 2                        # (batch, features)
         if self.feature_weights_ is not None:
             sq = sq * self.feature_weights_           # broadcast weights
+            return sq.sum(dim=1).mean()
         return sq.mean()
 
     def _reconstruction_error(self, X: np.ndarray) -> np.ndarray:
@@ -213,7 +217,7 @@ class SatelliteAutoencoder:
             sq = (t - recon) ** 2
             if self.feature_weights_ is not None:
                 sq = sq * self.feature_weights_
-            errors = sq.mean(dim=1).cpu().numpy()
+            errors = (sq.sum(dim=1) if self.feature_weights_ is not None else sq.mean(dim=1)).cpu().numpy()
         return errors
 
     # ------------------------------------------------------------------
@@ -357,6 +361,8 @@ class SatelliteAutoencoder:
         torch.save(
             {
                 "state_dict": self.model.state_dict(),
+                "architecture": self.architecture,
+                "feature_weights": None if self.feature_weights_ is None else self.feature_weights_.cpu(),
                 "threshold": self.threshold_,
                 "train_losses": self.train_losses_,
                 "val_losses": self.val_losses_,
@@ -367,6 +373,11 @@ class SatelliteAutoencoder:
     def load(self, path: str) -> "SatelliteAutoencoder":
         """Load model weights and threshold from disk."""
         checkpoint = torch.load(path, map_location=self.device)
+        architecture = checkpoint.get("architecture")
+        if architecture is not None and architecture != self.architecture:
+            raise ValueError("Checkpoint architecture mismatch")
+        weights = checkpoint.get("feature_weights")
+        self.feature_weights_ = None if weights is None else weights.to(self.device)
         self.model.load_state_dict(checkpoint["state_dict"])
         self.threshold_ = checkpoint.get("threshold")
         self.train_losses_ = checkpoint.get("train_losses", [])

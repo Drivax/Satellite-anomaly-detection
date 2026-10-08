@@ -1,10 +1,17 @@
-# Dataset (not committed – download separately)
+# Dataset (not committed â€“ download separately)
 data/*.csv
 data/*.parquet
 data/*.h5
 data/*.hdf5
 data/*.npy
 data/*.npz
+data/opssat/
+.venv/
+.pytest_cache/
+.coverage*
+htmlcov/
+outputs/*/models/
+outputs/smoke/
 
 # Model checkpoints
 *.pt
@@ -28,3 +35,8 @@ build/
 # OS
 .DS_Store
 Thumbs.db
+
+.venv-real/
+.test-runs/
+
+outputs/opssat_initial/

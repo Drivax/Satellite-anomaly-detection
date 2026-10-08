@@ -125,12 +125,12 @@ class TestAddOrbitalFeatures:
     def test_eclipse_column_present_when_snr_exists(self):
         df = _make_df()
         df_orb = add_orbital_features(df)
-        assert "eclipse" in df_orb.columns
+        assert "low_snr_proxy" in df_orb.columns
 
     def test_eclipse_binary(self):
         df = _make_df(300)
         df_orb = add_orbital_features(df)
-        assert set(df_orb["eclipse"].unique()).issubset({0.0, 1.0})
+        assert set(df_orb["low_snr_proxy"].unique()).issubset({0.0, 1.0})
 
     def test_orbital_periodicity(self):
         """After one full orbital period the cos/sin must repeat."""
@@ -300,7 +300,7 @@ class TestPreprocessPipeline:
         total_anomalies = (
             train["label"].sum() + val["label"].sum() + test["label"].sum()
         )
-        assert total_anomalies == 11  # rows 10–20 inclusive
+        assert total_anomalies == 11  # rows 10â€“20 inclusive
 
 
 # ---------------------------------------------------------------------------

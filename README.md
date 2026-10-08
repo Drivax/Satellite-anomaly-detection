@@ -1,203 +1,163 @@
-# Satellite Anomaly Detection
+# Satellite anomaly detection on real OPS-SAT telemetry
 
-## Project Objective
+An offline benchmark of **Robust Distance, Isolation Forest and a PyTorch autoencoder**
+on real, annotated ESA OPS-SAT telemetry. The question is whether model complexity
+improves anomaly recall at a fixed calibration false-alert budget, and whether that
+operating point survives a calendar shift.
 
-Satellites generate continuous streams of telemetry — temperature readings, voltage levels, RF signal quality, attitude sensor data — and somewhere in that stream, failures are hiding. This project builds two unsupervised models to find them before they become critical.
+**This is segment classification, not an early-warning system.** A complete, manually
+delimited segment is required before its descriptors can be scored.
 
-The idea is straightforward. Train models only on normal operating data, then flag anything that looks different. Two approaches are compared: an Isolation Forest as a statistical baseline, and a PyTorch autoencoder with domain-specific feature engineering. Both are evaluated on synthetic telemetry modelled after the ESA OPS-SAT nanosatellite dataset.
+## Start here
 
----
+- [Measured results and figures](outputs/opssat/REPORT.md)
+- [Experimental protocol](docs/protocol.md)
+- [Data provenance and license](docs/data_card.md)
+- [Limitations and model card](docs/model_card.md)
+- [Local verification](docs/validation.md)
 
-## Dataset
+The downloaded data, fitted pipelines and measured outputs are present in this local
+checkout. Nothing has been pushed or published. This repository's old synthetic
+demonstration is retained for provenance; its scores are not real-data results.
 
-The pipeline is designed for the [OPS-SAT Anomaly Detection dataset](https://zenodo.org/records/12771689), a multivariate time series recorded aboard ESA's OPS-SAT nanosatellite. Each observation is a 20-dimensional vector sampled every 10 seconds.
+## Main measured findings
 
-The features cover four subsystems:
+Five-seed means, official test, all 19 descriptors:
 
-- **Thermal** — on-board computer, battery, and solar panel temperatures
-- **Power** — bus voltage and current rails (3 channels each)
-- **Communications** — RF transmit power and signal-to-noise ratio
-- **Attitude** — gyroscope (3 axes), magnetometer (2 axes), pressure sensors
+| Model | Average precision | Recall | False positives / normal segments |
+|---|---:|---:|---:|
+| Robust Distance | 0.829 | 77.9% | 7.9% |
+| Isolation Forest | 0.573 | 29.0% | 4.0% |
+| Autoencoder | 0.759 | 60.2% | 4.5% |
 
-Key numbers: ~120,000 time points, 20 features, 3.8% anomaly rate. Anomalies include thermal excursions, power drops, RF degradation, and attitude instability.
+The simple baseline has the best ranking and recall here, but exceeds the 5%
+calibration target on test. The autoencoder offers a different operating tradeoff;
+complexity does not deliver a universal improvement. On the chronological test,
+full-feature false-positive rates rise to 99.7%, 34.7% and 74.0%, respectively.
+This is a substantive failure to generalize, not a deployment-ready detector.
+Calendar and channel composition both change. See the report for all seeds,
+feature ablations, uncertainty and per-channel results; these are descriptive
+comparisons, not evidence of statistically universal superiority.
 
-A synthetic data generator is included for development and testing. Place the real dataset in the `data/` directory (not committed to the repository).
+## Data
 
-![Telemetry sample](results/eda_time_series_sample.png)
+Pinned **OPSSAT-AD v1**, DOI [10.5281/zenodo.12588359](https://doi.org/10.5281/zenodo.12588359),
+by Bogdan Ruszczak and collaborators, CC BY 4.0. Two official files are verified
+against the publisher's MD5 checksums; SHA-256 is also recorded.
 
-![Feature distributions](results/eda_feature_distributions.png)
+- 2,123 annotated segments from 9 telemetry channels.
+- 303,493 raw samples, in selected excerpts between January and June 2022.
+- 19 supplied numerical segment descriptors. Channel identifiers select training
+  normalization; labels, IDs, split flags and timestamps are excluded from model inputs.
+- Official test: 529 segments, including 113 annotated anomalous segments.
+- No invented mapping of anonymous channel codes to temperatures, voltage or attitude.
+- No synthetic fallback if data are missing, corrupted or inaccessible.
 
-![Correlation heatmap](results/eda_correlation_heatmap.png)
+## Experiment
 
----
+Two predeclared protocols are evaluated separately:
 
-## Methodology
+1. **Official split (primary):** preserve the publisher's test partition. Divide only
+   official training segments into fit, early-stopping validation and calibration,
+   stratified by channel with a fixed seed.
+2. **Chronological split (secondary):** fit before 27 January 2022; validate on
+   27 January; calibrate from 28 January until June; test on June. Segments spanning a
+   cutoff are excluded. This protocol replaces, rather than combines with, the official split.
 
-### 1. Preprocessing
+Every model and preprocessor fits **normal fit segments only**. The autoencoder uses
+normal validation for early stopping. All thresholds use a separate normal calibration
+partition, targeting 5% false positives with a finite-sample upper order statistic.
 
-All preprocessing respects chronological order. No shuffling, anywhere. Shuffling a time series leaks future information into training and silently inflates metrics.
+Five seeds, identical partitions, full-feature versus shape-descriptor ablation and fixed
+noise/missing-feature/offset sensitivities are retained. There is no test-based tuning.
+The official split overlaps calendar time; only the secondary protocol tests future data.
 
-**Normalization.** Min-Max scaling brings every feature into [0, 1]. The scaler is fitted on the training set only, then applied identically to validation and test sets.
+Metrics: average precision (PR), ROC-AUC, recall, precision, F1, confusion counts and
+false alerts per normal segment. Channel-day cluster bootstrap intervals and paired
+comparisons acknowledge grouped recordings. They are conditional, exploratory intervals,
+not guarantees for a new spacecraft.
 
-**Rolling statistics.** For each feature, a 60-point sliding window (~10 minutes) computes the rolling mean, rolling standard deviation, and a local z-score. This gives each sample context about its recent history, which is critical for catching slow drifts that look normal in isolation.
+## Run locally
 
-**Orbital phase encoding.** A low Earth orbit takes about 90 minutes — 540 samples at 10-second intervals. The position within each orbit is encoded as a sine-cosine pair, which avoids the jump that a simple modulo counter would create. This lets the model learn that certain behaviors are normal at specific orbital phases (e.g., temperature swings during sun/shadow transitions).
+Python **3.12** is the tested version. In this checkout use the isolated
+`.venv-real` environment; the pre-existing `.venv` is not used or changed.
 
-**Eclipse detection.** When the satellite enters Earth's shadow, solar power drops and RF quality degrades. This is normal, not an anomaly. Eclipse periods are flagged by thresholding the mean SNR at its 25th percentile on the training set, giving the models a way to distinguish expected eclipse effects from real faults.
+```powershell
+# Already installed in this local checkout:
+.\.venv-real\Scripts\python.exe -m src.opssat.run --output outputs/new_run
 
-**Physics-based features.** Four derived features encode domain knowledge directly:
+# Inspect the completed real-data run without training:
+.\.venv-real\Scripts\python.exe -m streamlit run app.py --server.address 127.0.0.1
 
-| Feature | What it captures |
-|---|---|
-| Thermal gradient ($T_i - T_j$) | Heat flow between adjacent subsystems |
-| Power estimate ($V \times I$) | Ohmic power per rail — deviations signal faults |
-| Gyro magnitude ($\sqrt{\omega_x^2 + \omega_y^2 + \omega_z^2}$) | Total rotation rate — spikes mean attitude problems |
-| Mag magnitude ($\sqrt{B_x^2 + B_y^2}$) | Geomagnetic field intensity — anomalies point to sensor issues |
+# Unit tests:
+New-Item -ItemType Directory -Force .test-runs | Out-Null
+.\.venv-real\Scripts\python.exe -m pytest --basetemp .test-runs/manual-1
 
-**Data split.** 70% train / 15% validation / 15% test, in strict chronological order.
-
-![Rolling preprocessing features](results/preprocessing_rolling_features.png)
-
-### 2. Isolation Forest (Baseline)
-
-Isolation Forest works on a simple insight: anomalies are rare and different, so they are easy to separate. The algorithm builds an ensemble of random trees. At each node, it picks a random feature and a random split. Points that get isolated in few splits are likely anomalies — they sit in sparse regions of the feature space.
-
-Hyperparameters: 200 trees, contamination set to 0.038 (matching the known anomaly rate), 80% sub-sampling per tree.
-
-```python
-from src.models.isolation_forest import SatelliteIsolationForest
-
-model = SatelliteIsolationForest()
-model.fit(X_train)
-metrics = model.evaluate(X_test, y_test)
+# Standalone inference; use only a bundle you trained or trust:
+.\.venv-real\Scripts\python.exe -m src.opssat.predict --bundle outputs/opssat/models/official/full/11/IsolationForest.joblib --input data/opssat/dataset.csv --output outputs/inference.csv
 ```
 
-![Isolation Forest score distribution](results/if_score_distribution.png)
-
-![Isolation Forest ROC curve](results/if_roc_curve.png)
-
-### 3. Autoencoder (PyTorch)
-
-The autoencoder is a neural network trained to compress normal telemetry into a small latent space and then reconstruct it. If a new sample is normal, reconstruction is accurate. If it is anomalous, the network struggles and the reconstruction error spikes — that error becomes the anomaly score.
-
-**Architecture.** A symmetric encoder-decoder with ReLU activations:
-
-```
-Encoder:  20 → 128 → 64 → 32 → 8  (latent space)
-Decoder:   8 →  32 → 64 → 128 → 20
-```
-
-The bottleneck of 8 dimensions forces the network to learn only the dominant structure of normal operations, discarding noise.
-
-**Domain-weighted loss.** Not all sensors matter equally. RF and power channels are mission-critical, so their reconstruction errors are weighted more heavily (1.5x for communications, 1.3x for power, 0.8x for attitude sensors). This makes the model more sensitive to the anomalies that actually matter operationally.
-
-**Training.** Adam optimizer, learning rate $5 \times 10^{-4}$ with weight decay $10^{-5}$, batch size 128, up to 120 epochs. A ReduceLROnPlateau scheduler halves the learning rate after 5 stagnant epochs, and early stopping (patience 15) prevents overfitting.
-
-**Threshold.** After training, the reconstruction error is computed on the validation set. The 95th percentile of that distribution becomes the decision boundary — anything above it is flagged as anomalous.
-
-```python
-from src.models.autoencoder import SatelliteAutoencoder
-
-model = SatelliteAutoencoder(input_dim=20)
-model.fit(X_train, X_val)
-metrics = model.evaluate(X_test, y_test)
-```
-
-![Autoencoder training curve](results/ae_training_curve.png)
-
-![Reconstruction error histogram](results/reconstruction_error_hist.png)
-
-![Autoencoder ROC curve](results/roc_curve.png)
-
----
-
-## Key Equations
-
-**Min-Max normalization** — scales each feature to [0, 1]:
-
-$$x' = \frac{x - x_{\min}}{x_{\max} - x_{\min}}$$
-
-Each value is shifted by its minimum and divided by its range. Simple, but the key rule is: fit the scaler on training data only.
-
-**Rolling z-score** — measures how far a value deviates from its recent history:
-
-$$z_t = \frac{x_t - \mu_t}{\sigma_t}$$
-
-where $\mu_t$ and $\sigma_t$ are the mean and standard deviation over the last $w = 60$ samples. A z-score of 3 means the current reading is 3 standard deviations away from what was normal in the past 10 minutes.
-
-**Isolation Forest anomaly score** — how easily a point can be separated from the rest:
-
-$$s(x, n) = 2^{-E[h(x)] \,/\, c(n)}$$
-
-$E[h(x)]$ is the average tree depth needed to isolate $x$, and $c(n)$ normalizes by the expected depth for $n$ samples. Scores near 1 are anomalies; scores near 0.5 are ambiguous; scores near 0 are clearly normal.
-
-**Weighted MSE loss** — the autoencoder's training objective, emphasizing critical subsystems:
-
-$$\mathcal{L} = \frac{1}{N} \sum_{i=1}^{N} \frac{\sum_{j=1}^{d} w_j \,(x_{ij} - \hat{x}_{ij})^2}{\sum_{j=1}^{d} w_j}$$
-
-Each feature $j$ has a weight $w_j$ reflecting how important that sensor is. The same weighted error, computed per sample at inference, serves as the anomaly score.
-
-**Anomaly threshold** — calibrated on the validation set:
-
-$$\tau = \text{Percentile}_{95}\!\left(\left\lbrace \mathcal{L}_i \right\rbrace_{i \in \text{val}}\right)$$
-
-Any test sample with reconstruction error above $\tau$ is classified as anomalous. The 95th percentile means roughly 5% of normal validation samples will be flagged — a deliberate trade-off between sensitivity and false alarms.
-
----
-
-## Evaluation
-
-Both models are evaluated on the held-out test set (15% of data, strictly after training and validation in time). Metrics used: precision, recall, F1-score, and ROC-AUC.
-
-| Model | Precision | Recall | F1-score | ROC-AUC |
-|---|---|---|---|---|
-| Isolation Forest | 0.2727 | 0.3078 | 0.2892 | 0.7569 |
-| **Autoencoder** | **0.5342** | **0.4446** | **0.4853** | **0.8207** |
-
-The autoencoder roughly doubles the Isolation Forest's precision and F1, and gains 6 points on AUC. The main reason: the rolling features and domain-weighted loss give the autoencoder temporal context and operational awareness that a pointwise tree-based method simply cannot capture.
-
-The Isolation Forest is still useful as a fast, interpretable sanity check. But for operational deployment, the autoencoder is the clear choice.
-
-![Model comparison](results/model_comparison.png)
-
----
-
-## Repository Structure
-
-```
-satellite-anomaly-detection/
-├── data/                         # OPS-SAT dataset (not committed)
-├── notebooks/
-│   ├── 01_eda.ipynb              # Exploratory data analysis
-│   ├── 02_preprocessing.ipynb    # Normalization, rolling features, split
-│   ├── 03_isolation_forest.ipynb # Baseline model
-│   ├── 04_autoencoder.ipynb      # Deep learning model
-│   └── 05_results.ipynb          # Side-by-side comparison
-├── src/
-│   ├── models/
-│   │   ├── isolation_forest.py   # SatelliteIsolationForest wrapper
-│   │   └── autoencoder.py        # SatelliteAutoencoder (PyTorch)
-│   └── utils/
-│       └── preprocessing.py      # Full preprocessing pipeline
-├── results/                      # Saved plots and figures
-├── app.py                        # Streamlit dashboard
-└── requirements.txt
-```
-
----
-
-## Installation and Execution
+For a fresh checkout:
 
 ```bash
-pip install -r requirements.txt
+python -m venv .venv-real
+# Activate the environment, then:
+python -m pip install -r requirements-real.txt
+python -m src.opssat.run
+python -m streamlit run app.py --server.address 127.0.0.1
 ```
 
-Launch the interactive dashboard:
+`requirements-lock.txt` records the exact local resolution. The broader requirement
+ranges are used by the optional CI definition. Completed experiments refuse to be
+overwritten: use a new output folder to rerun. Data are downloaded only when absent;
+after the first successful download, training and reporting work offline.
 
-```bash
-streamlit run app.py
+A reduced real-data integration run is available with
+`python -m src.opssat.run --smoke --output outputs/smoke_new`.
+It uses fewer epochs/seeds and **must not be cited as scientific evidence**.
+
+## Saved evidence
+
+`outputs/opssat/` contains per-seed metrics, segment predictions, split identities,
+threshold calibration, per-channel diagnostics, paired uncertainty, training curves,
+figures and a generated report. All 60 model/preprocessor/threshold bundles are saved
+locally under `models/` and excluded from Git. Every bundle is reloaded and checked for
+exact score agreement during the run.
+
+`manifest.json` records the actual source hashes (including uncommitted local code),
+configuration, data checksums, dependency versions and output hashes.
+`python -m src.opssat.verify --output outputs/opssat` checks these products.
+
+## Structure
+
+```text
+configs/opssat.json       Frozen experiment choices
+src/opssat/              Real-data loading, training, calibration, evaluation, reporting
+src/models/              Reused PyTorch autoencoder and legacy IF wrapper
+src/utils/               Legacy synthetic preprocessing (corrected physical transforms)
+tests/                   Leakage, calibration, numerical and regression tests
+docs/                    Protocol, data/model cards and local verification
+data/opssat/              Official CSVs, local only
+outputs/opssat/           Measured results and local model bundles
+app.py                   Read-only results and raw-segment review
 ```
 
-The dashboard lets you generate synthetic data, run both models, and compare their results side by side — anomaly overlays on telemetry, score distributions, and metrics.
+## Interpretation boundaries
 
-To use the real OPS-SAT dataset, place the CSV or Parquet file in the `data/` directory and load it through the notebook pipeline (`01_eda.ipynb` onward).
+A segment label is not a validated failure diagnosis. Full-segment descriptors and
+curated boundaries do not support detection-delay or false-alerts-per-day claims.
+The excerpts are not a continuous representative mission stream. Channels share only
+a small number of recording days; bootstrapping does not create additional missions.
+The chronological experiment changes both the calendar and channel mix, so performance
+changes cannot be attributed solely to temporal drift. Feature perturbations are not
+a physical spacecraft fault model. No deployment, safety or regulatory claim is made.
+
+The notebooks and old `results/` figures describe the historical synthetic prototype.
+They are not part of the real-data benchmark and should not be compared directly with it.
+
+## References
+
+- Ruszczak, Kotowski, Evans and Nalepa. *The OPS-SAT benchmark for detecting anomalies
+  in satellite telemetry*. [Scientific Data](https://doi.org/10.1038/s41597-025-05035-3).
+- [Official code](https://github.com/kplabs-pl/OPS-SAT-AD).
+- [Pinned dataset](https://doi.org/10.5281/zenodo.12588359), CC BY 4.0.

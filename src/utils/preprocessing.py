@@ -4,7 +4,7 @@ Preprocessing utilities for the satellite anomaly detection pipeline.
 Includes:
 - Min-Max normalization
 - Orbital phase encoding (LEO ~90 min cyclical features)
-- Eclipse detection from SNR
+- Low-SNR proxy (not an eclipse measurement)
 - Physics-based features (thermal gradients, power estimates, gyro/mag magnitude)
 - Domain-weighted feature importance for sensor criticality
 - Rolling statistical features (mean, std, z-score) with window=60
@@ -95,7 +95,7 @@ def add_rolling_features(df: pd.DataFrame, feature_cols: list,
     Parameters
     ----------
     df : pd.DataFrame
-        Input dataframe (sorted chronologically, already normalized).
+        Input dataframe (sorted chronologically, in physical units before normalization).
     feature_cols : list of str
         Base feature columns.
     window : int
@@ -133,12 +133,12 @@ def add_orbital_features(df: pd.DataFrame,
     LEO satellites orbit Earth in ~90 minutes (540 samples at 10 s).
     The orbital phase is encoded as sin/cos to avoid discontinuity at
     period boundaries.  Eclipse is detected when mean SNR drops below
-    the given percentile (RF link degrades during Earth shadow).
+    the given percentile (heuristic proxy, not a measured eclipse).
 
     Parameters
     ----------
     df : pd.DataFrame
-        Input dataframe (sorted chronologically, already normalized).
+        Input dataframe (sorted chronologically, in physical units before normalization).
     orbital_period : int
         Orbital period in samples (default 540).
     eclipse_percentile : int
@@ -165,7 +165,7 @@ def add_orbital_features(df: pd.DataFrame,
         threshold = eclipse_threshold
         if threshold is None:
             threshold = mean_snr.quantile(eclipse_percentile / 100)
-        df_out["eclipse"] = (mean_snr < threshold).astype(float)
+        df_out["low_snr_proxy"] = (mean_snr < threshold).astype(float)
 
     return df_out
 
@@ -194,7 +194,7 @@ def add_physics_features(df: pd.DataFrame) -> pd.DataFrame:
     Parameters
     ----------
     df : pd.DataFrame
-        Input dataframe (sorted chronologically, already normalized).
+        Input dataframe (sorted chronologically, in physical units before normalization).
 
     Returns
     -------
@@ -329,28 +329,19 @@ def preprocess_pipeline(df: pd.DataFrame,
     if feature_cols is None:
         feature_cols = [c for c in FEATURE_COLUMNS if c in df.columns]
 
-    train_raw, val_raw, test_raw = chronological_split(df)
-
-    # Fit scaler on NORMAL training data only so anomalies fall outside [0,1]
-    train_normal_mask = train_raw['label'] == 0
-    scaler = MinMaxScaler().fit(train_raw.loc[train_normal_mask, feature_cols])
-    df_norm, _ = minmax_normalize(df, feature_cols, scaler=scaler)
-
-    eclipse_threshold = compute_eclipse_threshold(
-        df_norm.iloc[:len(train_raw)]
-    )
-    df_domain = add_orbital_features(
-        df_norm,
-        eclipse_threshold=eclipse_threshold,
-    )
-    df_domain = add_physics_features(df_domain)
+    # Derived physical quantities must be formed before independent scaling.
+    df_physical = add_physics_features(df)
+    physical_cols = feature_cols + [c for c in df_physical if c not in df]
+    train_raw, _, _ = chronological_split(df_physical)
+    normal = train_raw['label'].eq(0)
+    scaler = MinMaxScaler().fit(train_raw.loc[normal, physical_cols])
+    df_norm, _ = minmax_normalize(df_physical, physical_cols, scaler=scaler)
+    eclipse_threshold = compute_eclipse_threshold(df_norm.iloc[:len(train_raw)])
+    df_domain = add_orbital_features(df_norm, eclipse_threshold=eclipse_threshold)
     df_feat = add_rolling_features(df_domain, feature_cols, window=window)
     train, val, test = chronological_split(df_feat)
+    all_feature_cols = feature_cols + [c for c in df_feat.columns if c not in df.columns]
 
-    all_feature_cols = feature_cols + [
-        c for c in df_feat.columns
-        if c not in df.columns
-    ]
     return train, val, test, scaler, all_feature_cols
 
 

@@ -1,0 +1,91 @@
+{
+  "settings": {
+    "dataset_record": "12588359",
+    "protocols": [
+      "official",
+      "chronological"
+    ],
+    "feature_sets": [
+      "full",
+      "shape"
+    ],
+    "seeds": [
+      11,
+      23,
+      37,
+      51,
+      71
+    ],
+    "split_seed": 20261008,
+    "false_positive_target": 0.05,
+    "bootstrap_repetitions": 1000,
+    "epochs": 120,
+    "patience": 15,
+    "hidden_dims": [
+      32,
+      16
+    ],
+    "latent_dim": 4,
+    "batch_size": 64,
+    "learning_rate": 0.001,
+    "if_trees": 200,
+    "chronological_boundaries": [
+      "2022-01-27",
+      "2022-01-28",
+      "2022-06-01"
+    ],
+    "selection": "No test-based model selection; all models/seeds reported. Normal calibration only.",
+    "robustness": [
+      "clean",
+      "noise_0.1",
+      "missing_20pct",
+      "offset_0.5"
+    ]
+  },
+  "smoke": false,
+  "created_utc": "2026-10-08T08:30:52.434840+00:00",
+  "feature_sets": {
+    "full": [
+      "sampling",
+      "duration",
+      "len",
+      "mean",
+      "var",
+      "std",
+      "kurtosis",
+      "skew",
+      "n_peaks",
+      "smooth10_n_peaks",
+      "smooth20_n_peaks",
+      "diff_peaks",
+      "diff2_peaks",
+      "diff_var",
+      "diff2_var",
+      "gaps_squared",
+      "len_weighted",
+      "var_div_duration",
+      "var_div_len"
+    ],
+    "shape": [
+      "sampling",
+      "duration",
+      "len",
+      "kurtosis",
+      "skew",
+      "n_peaks",
+      "smooth10_n_peaks",
+      "smooth20_n_peaks",
+      "diff_peaks",
+      "diff2_peaks",
+      "gaps_squared",
+      "len_weighted"
+    ]
+  },
+  "models": [
+    "RobustDistance",
+    "IsolationForest",
+    "Autoencoder"
+  ],
+  "unit": "complete annotated segment; offline classification",
+  "primary": "official/full; chronological and shape are prespecified secondary analyses"
+}

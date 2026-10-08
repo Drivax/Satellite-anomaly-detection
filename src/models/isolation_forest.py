@@ -2,12 +2,12 @@
 Isolation Forest baseline model for satellite anomaly detection.
 
 Anomaly score: s(x, n) = 2^{-E(h(x)) / c(n)}
-  - s ≈ 1  → anomaly
-  - s ≈ 0  → normal
+  - s â‰ˆ 1  â†’ anomaly
+  - s â‰ˆ 0  â†’ normal
 
 Hyperparameters (matching the problem specification):
   n_estimators  = 200
-  contamination = 0.038   (real anomaly proportion in OPSSAT-AD)
+  contamination = 0.038   (legacy synthetic demonstration default, NOT OPS-SAT prevalence)
   max_samples   = 0.8
 """
 
@@ -116,7 +116,7 @@ class SatelliteIsolationForest:
         labels : np.ndarray of shape (n_samples,)
         """
         raw = self.model.predict(X)
-        # sklearn returns 1 for normal, -1 for anomaly → convert to 0/1
+        # sklearn returns 1 for normal, -1 for anomaly â†’ convert to 0/1
         return np.where(raw == -1, 1, 0)
 
     def evaluate(self, X: np.ndarray, y_true: np.ndarray) -> dict:

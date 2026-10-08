@@ -1,0 +1,13 @@
+# Python 3.12; exact resolved environment in requirements-lock.txt
+numpy>=1.26,<3
+pandas>=2.2,<4
+scikit-learn>=1.5,<2
+torch>=2.2,<3
+matplotlib>=3.9,<4
+joblib>=1.4,<2
+threadpoolctl>=3,<4
+streamlit>=1.40,<2
+plotly>=5.17,<8
+pytest>=8,<10
+pytest-cov>=5,<8
+seaborn>=0.13,<1
