@@ -13,7 +13,6 @@ Hyperparameters (matching the problem specification):
 
 import numpy as np
 import joblib
-from pathlib import Path
 from sklearn.ensemble import IsolationForest
 from sklearn.metrics import (
     precision_score,

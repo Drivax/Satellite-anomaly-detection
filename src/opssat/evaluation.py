@@ -27,11 +27,12 @@ def metrics(labels, scores, threshold):
     fn, tn = int(np.sum(~p & (y == 1))), int(np.sum(~p & (y == 0)))
     recall = tp / (tp + fn) if tp + fn else np.nan
     precision = tp / (tp + fp) if tp + fp else 0.
+    both_classes = len(np.unique(y)) == 2
     return dict(segments=len(y), anomalies=int(y.sum()), tp=tp, fp=fp, fn=fn, tn=tn,
                 precision=precision, recall=recall, f1=2 * tp / max(1, 2 * tp + fp + fn),
                 false_positive_rate=fp / (fp + tn) if fp + tn else np.nan,
-                average_precision=float(average_precision_score(y, s)) if len(np.unique(y)) == 2 else np.nan,
-                roc_auc=float(roc_auc_score(y, s)) if len(np.unique(y)) == 2 else np.nan)
+                average_precision=float(average_precision_score(y, s)) if both_classes else np.nan,
+                roc_auc=float(roc_auc_score(y, s)) if both_classes else np.nan)
 
 
 def cluster_intervals(frame, repetitions=1000, seed=20261008):
@@ -51,7 +52,8 @@ def cluster_intervals(frame, repetitions=1000, seed=20261008):
             f = f.sort_values("segment").reset_index(drop=True)
             panels.append(f)
         groups[key] = panels
-        point[key] = {n: np.mean([metrics(f.anomaly, f.score, f.threshold.iloc[0])[n] for f in panels]) for n in names}
+        measured = [metrics(f.anomaly, f.score, f.threshold.iloc[0]) for f in panels]
+        point[key] = {name: np.mean([row[name] for row in measured]) for name in names}
         samples[key] = []
     reference = next(iter(groups.values()))[0]
     cluster_ids = sorted(reference.cluster.unique())
